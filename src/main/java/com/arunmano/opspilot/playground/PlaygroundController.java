@@ -9,6 +9,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.google.genai.GoogleGenAiChatOptions;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.ArrayList;
 import java.util.List;
 
 @RestController
@@ -31,12 +32,21 @@ public class PlaygroundController {
         if (req.system() != null && !req.system().isBlank()) {
             spec = spec.system(req.system());
         }
-        if (req.history() != null && !req.history().isEmpty()) {
-            List<Message> msgs = req.history().stream()
-                    .map(t -> "assistant".equals(t.role())
-                            ? (Message) new AssistantMessage(t.text())
-                            : new UserMessage(t.text()))
-                    .toList();
+        List<Message> msgs = new ArrayList<>();
+        if (req.examples() != null) {
+            for (var ex : req.examples()) {
+                msgs.add(new UserMessage(ex.input()));
+                msgs.add(new AssistantMessage(ex.output()));
+            }
+        }
+        if (req.history() != null) {
+            for (var t : req.history()) {
+                msgs.add("assistant".equals(t.role())
+                        ? new AssistantMessage(t.text())
+                        : new UserMessage(t.text()));
+            }
+        }
+        if (!msgs.isEmpty()) {
             spec = spec.messages(msgs);
         }
         spec = spec.user(req.user());
