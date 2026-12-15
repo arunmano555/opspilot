@@ -5,10 +5,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
+import com.arunmano.opspilot.usage.LlmPricing;
+import com.arunmano.opspilot.usage.LlmUsage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
@@ -23,9 +24,11 @@ public class StreamController {
 
     private static final Logger log = LoggerFactory.getLogger(StreamController.class);
     private final ChatClient chatClient;
+    private final LlmPricing pricing;
 
-    public StreamController(ChatClient.Builder builder) {
+    public StreamController(ChatClient.Builder builder, LlmPricing pricing) {
         this.chatClient = builder.build();
+        this.pricing = pricing;
     }
 
     public record StreamRequest(String system, String prompt) {}
@@ -52,11 +55,13 @@ public class StreamController {
 
         // Runs only after the model stream completes: usage lives on the final chunk(s)
         Mono<ServerSentEvent<String>> done = Mono.fromSupplier(() -> {
-            Usage u = last.get().getMetadata().getUsage();
-            int prompt = u.getPromptTokens();
-            int output = u.getTotalTokens() - prompt;             // includes thinking (your S04 finding)
-            String body = "{\"chunks\":%d,\"promptTokens\":%d,\"outputTokens\":%d}"
-                    .formatted(chunks.get(), prompt, output);
+            ChatResponse finalChunk = last.get();
+            LlmUsage u = finalChunk == null ? new LlmUsage(0, 0, 0)  // stream emitted no chunks
+                    : LlmUsage.from(finalChunk, pricing);
+            log.info("stream usage prompt={} output(incl. thinking)={} costInr={}",
+                    u.promptTokens(), u.outputTokens(), u.costInr());
+            String body = "{\"chunks\":%d,\"promptTokens\":%d,\"outputTokens\":%d,\"costInr\":%s}"
+                    .formatted(chunks.get(), u.promptTokens(), u.outputTokens(), u.costInr());
             return ServerSentEvent.builder(body).event("done").build();
         });
 

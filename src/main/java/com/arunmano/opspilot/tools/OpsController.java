@@ -1,9 +1,10 @@
 package com.arunmano.opspilot.tools;
 
+import com.arunmano.opspilot.usage.LlmPricing;
+import com.arunmano.opspilot.usage.LlmUsage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.web.bind.annotation.*;
 
@@ -14,18 +15,20 @@ public class OpsController {
     private static final Logger log = LoggerFactory.getLogger(OpsController.class);
 
     public record AskRequest(String question) {}
-    public record AskResponse(String answer, Integer promptTokens, Integer outputTokens, long latencyMs) {}
+    public record AskResponse(String answer, int promptTokens, int outputTokens, double costInr, long latencyMs) {}
 
     private final ChatClient chatClient;
     private final OpsTools opsTools;
+    private final LlmPricing pricing;
 
-    public OpsController(ChatClient.Builder builder, OpsTools opsTools) {
+    public OpsController(ChatClient.Builder builder, OpsTools opsTools, LlmPricing pricing) {
         this.chatClient = builder
                 .defaultSystem("""
                         You are OpsPilot, an SRE assistant. Use the tools to get live data.
                         Never invent metrics or log lines. If a tool returns UNKNOWN, say so.""")
                 .build();
         this.opsTools = opsTools;
+        this.pricing = pricing;
     }
 
     @PostMapping("/ask")
@@ -38,17 +41,16 @@ public class OpsController {
                 .chatResponse();
         long ms = System.currentTimeMillis() - t0;
 
-        Usage u = resp.getMetadata().getUsage();
-        Integer prompt = u.getPromptTokens();
-        Integer output = u.getTotalTokens() - prompt;   // includes thinking (Phase 1 finding)
+        LlmUsage u = LlmUsage.from(resp, pricing);
         String finish = resp.getResult().getMetadata().getFinishReason();
-        log.info("ASK prompt={} output(incl. thinking)={} finish={} latency={}ms", prompt, output, finish, ms);
+        log.info("ASK prompt={} output(incl. thinking)={} costInr={} finish={} latency={}ms",
+                u.promptTokens(), u.outputTokens(), u.costInr(), finish, ms);
 
         log.info("ASK generations={}", resp.getResults().size());
         String answer = resp.getResults().stream()
                 .map(g -> g.getOutput().getText())
                 .filter(java.util.Objects::nonNull)
                 .collect(java.util.stream.Collectors.joining());
-        return new AskResponse(answer, prompt, output, ms);
+        return new AskResponse(answer, u.promptTokens(), u.outputTokens(), u.costInr(), ms);
     }
 }
