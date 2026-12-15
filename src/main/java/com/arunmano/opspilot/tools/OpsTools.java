@@ -7,6 +7,7 @@ import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.UUID;
 
 @Component
 public class OpsTools {
@@ -15,6 +16,10 @@ public class OpsTools {
 
     public record ServiceHealth(String service, String status, Double errorRate,
                                 Long p95LatencyMs, String note) {}
+
+    /** status: OK | NOT_FOUND | UNAVAILABLE. lines is null unless OK. message is safe, model-facing text. */
+    public record LogsResult(String service, String status, List<String> lines,
+                             String message, String errorId) {}
 
     @Tool(description = """
             Get the current health of one service: status (UP, DEGRADED, DOWN or NOT_FOUND),
@@ -37,11 +42,37 @@ public class OpsTools {
     @Tool(description = """
             Read the most recent log lines of one service, oldest first. Use to find the
             errors behind a health problem. Call getServiceHealth first if unsure which
-            service is affected.""")
-    public List<String> readRecentLogs(
+            service is affected. Result status is OK, NOT_FOUND or UNAVAILABLE.""")
+    public LogsResult readRecentLogs(
             @ToolParam(description = "Service name, e.g. payments") String service,
             @ToolParam(description = "Max number of lines to return, 1-50") int limit) {
 
+        long t0 = System.nanoTime();
+        LogsResult result;
+        try {
+            result = doReadRecentLogs(service, limit);
+        } catch (RuntimeException e) {
+            // Full exception (hostnames, users) stays in OUR log only; the model gets a safe message + correlation id.
+            String errorId = UUID.randomUUID().toString().substring(0, 8);
+            log.error("TOOL readRecentLogs(service={}) FAILED errorId={}", service, errorId, e);
+            result = new LogsResult(service, "UNAVAILABLE", null,
+                    "Log store is temporarily unavailable. Do not retry in this turn; "
+                            + "tell the user logs could not be checked (errorId " + errorId + ").", errorId);
+        }
+        // Logged at the boundary, so failures are visible too (S09 Run A/B: the throw skipped the old log line).
+        log.info("TOOL readRecentLogs(service={}, limit={}) -> status={}, {} lines, {} ms",
+                service, limit, result.status(),
+                result.lines() == null ? 0 : result.lines().size(),
+                (System.nanoTime() - t0) / 1_000_000);
+        return result;
+    }
+
+    /** The "real" log lookup. Planted failure: inventory's log store is down. */
+    private LogsResult doReadRecentLogs(String service, int limit) {
+        if ("inventory".equalsIgnoreCase(service)) {
+            throw new IllegalStateException(
+                    "Connection refused: logs-db.internal.corp:5432 user=opspilot_ro pool=exhausted");
+        }
         List<String> all = switch (service.toLowerCase()) {
             case "payments" -> List.of(
                     "10:41:02 INFO  POST /charge 200 410ms",
@@ -50,13 +81,14 @@ public class OpsTools {
                     "10:41:07 WARN  HikariPool-1 - Connection is not available, request timed out after 2000ms",
                     "10:41:07 ERROR POST /charge 500 2001ms SQLTransientConnectionException",
                     "10:41:09 INFO  HikariPool-1 stats (total=10, active=10, idle=0, waiting=23)");
-            case "orders", "inventory" -> List.of("10:41:00 INFO  no errors in last 5 minutes");
-            default -> List.of("NOT_FOUND: no service named '" + service + "'. Known services: orders, payments, inventory");
+            case "orders" -> List.of("10:41:00 INFO  no errors in last 5 minutes");
+            default -> null;
         };
+        if (all == null) {
+            return new LogsResult(service, "NOT_FOUND", null,
+                    "No service named '" + service + "'. Known services: orders, payments, inventory", null);
+        }
         int n = Math.max(1, Math.min(limit, 50));
-        List<String> result = all.subList(Math.max(0, all.size() - n), all.size());
-        log.info("TOOL readRecentLogs(service={}, limit={}) -> {} lines, {} chars",
-                service, limit, result.size(), String.join("\n", result).length());
-        return result;
+        return new LogsResult(service, "OK", all.subList(Math.max(0, all.size() - n), all.size()), null, null);
     }
 }
