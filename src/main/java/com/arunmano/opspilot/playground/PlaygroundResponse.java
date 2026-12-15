@@ -6,5 +6,5 @@ public record PlaygroundResponse(
         Integer inputTokens,
         Integer thinkingTokens,
         Integer outputTokens,   // total - prompt, so Gemini thinking tokens are included
-        double estCostUsd,
+        Double costInr,
         long latencyMs) {}

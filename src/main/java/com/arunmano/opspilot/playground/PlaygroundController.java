@@ -1,6 +1,7 @@
 package com.arunmano.opspilot.playground;
 
-import com.google.genai.types.GenerateContentResponseUsageMetadata;
+import com.arunmano.opspilot.usage.LlmPricing;
+import com.arunmano.opspilot.usage.LlmUsage;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -16,14 +17,12 @@ import java.util.List;
 @RequestMapping("/api/playground")
 public class PlaygroundController {
 
-    // USD per 1M tokens. Check current numbers for your model on ai.google.dev/pricing
-    private static final double INPUT_PER_M = 0.10;
-    private static final double OUTPUT_PER_M = 0.40;
-
     private final ChatClient chatClient;
+    private final LlmPricing pricing;
 
-    public PlaygroundController(ChatClient.Builder builder) {
+    public PlaygroundController(ChatClient.Builder builder, LlmPricing pricing) {
         this.chatClient = builder.build();
+        this.pricing = pricing;
     }
 
     @PostMapping
@@ -59,19 +58,10 @@ public class PlaygroundController {
         ChatResponse response = spec.call().chatResponse();
         long latency = System.currentTimeMillis() - start;
 
-        var usage = response.getMetadata().getUsage();
-        int in = usage.getPromptTokens();
-        int out = usage.getTotalTokens() - in;
-        double cost = in * INPUT_PER_M / 1_000_000 + out * OUTPUT_PER_M / 1_000_000;
-        Object nativeUsage = usage.getNativeUsage();
-        int thinking = 0;
-        if (nativeUsage instanceof GenerateContentResponseUsageMetadata m) {
-            thinking = m.thoughtsTokenCount().orElse(0);
-        }
-
+        LlmUsage usage = LlmUsage.from(response, pricing);
         return new PlaygroundResponse(
                 response.getResult().getOutput().getText(),
                 response.getResult().getMetadata().getFinishReason(),
-                in, thinking, out, cost, latency);
+                usage.promptTokens(), usage.thinkingTokens(), usage.outputTokens(), usage.costInr(), latency);
     }
 }

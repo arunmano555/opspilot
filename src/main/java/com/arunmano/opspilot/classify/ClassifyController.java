@@ -1,6 +1,7 @@
 package com.arunmano.opspilot.classify;
 
-import com.google.genai.types.GenerateContentResponseUsageMetadata;
+import com.arunmano.opspilot.usage.LlmPricing;
+import com.arunmano.opspilot.usage.LlmUsage;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.ResponseEntity;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -13,8 +14,6 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/classify")
 public class ClassifyController {
 
-    private static final double INPUT_PER_M = 0.10, OUTPUT_PER_M = 0.40;
-
     private static final String SYSTEM = """
             You classify one application log line for an on-call engineer.
             House rules: if the failing target is the database, it is DB.
@@ -22,9 +21,11 @@ public class ClassifyController {
             reason: one short sentence.""";
 
     private final ChatClient chatClient;
+    private final LlmPricing pricing;
 
-    public ClassifyController(ChatClient.Builder builder) {
+    public ClassifyController(ChatClient.Builder builder, LlmPricing pricing) {
         this.chatClient = builder.build();
+        this.pricing = pricing;
     }
 
     @PostMapping
@@ -49,13 +50,8 @@ public class ClassifyController {
                             + re.getResponse().getResult().getMetadata().getFinishReason());
         }
 
-        var usage = re.getResponse().getMetadata().getUsage();
-        int in = usage.getPromptTokens();
-        int out = usage.getTotalTokens() - in;
-        int thinking = usage.getNativeUsage() instanceof GenerateContentResponseUsageMetadata m
-                ? m.thoughtsTokenCount().orElse(0) : 0;
-        double cost = in * INPUT_PER_M / 1e6 + out * OUTPUT_PER_M / 1e6;
-
-        return new ClassifyResponse(re.getEntity(), mode, in, thinking, out, cost, latency);
+        LlmUsage usage = LlmUsage.from(re.getResponse(), pricing);
+        return new ClassifyResponse(result, mode, usage.promptTokens(), usage.thinkingTokens(),
+                usage.outputTokens(), usage.costInr(), latency);
     }
 }
