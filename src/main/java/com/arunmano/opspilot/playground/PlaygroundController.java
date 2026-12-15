@@ -2,7 +2,6 @@ package com.arunmano.opspilot.playground;
 
 import com.arunmano.opspilot.usage.LlmPricing;
 import com.arunmano.opspilot.usage.LlmUsage;
-import com.google.genai.types.GenerateContentResponseUsageMetadata;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -60,15 +59,9 @@ public class PlaygroundController {
         long latency = System.currentTimeMillis() - start;
 
         LlmUsage usage = LlmUsage.from(response, pricing);
-        Object nativeUsage = response.getMetadata().getUsage().getNativeUsage();
-        int thinking = 0;
-        if (nativeUsage instanceof GenerateContentResponseUsageMetadata m) {
-            thinking = m.thoughtsTokenCount().orElse(0);
-        }
-
         return new PlaygroundResponse(
                 response.getResult().getOutput().getText(),
                 response.getResult().getMetadata().getFinishReason(),
-                usage.promptTokens(), thinking, usage.outputTokens(), usage.costInr(), latency);
+                usage.promptTokens(), usage.thinkingTokens(), usage.outputTokens(), usage.costInr(), latency);
     }
 }

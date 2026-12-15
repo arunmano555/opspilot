@@ -2,7 +2,6 @@ package com.arunmano.opspilot.classify;
 
 import com.arunmano.opspilot.usage.LlmPricing;
 import com.arunmano.opspilot.usage.LlmUsage;
-import com.google.genai.types.GenerateContentResponseUsageMetadata;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.ResponseEntity;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -52,11 +51,7 @@ public class ClassifyController {
         }
 
         LlmUsage usage = LlmUsage.from(re.getResponse(), pricing);
-        int thinking = re.getResponse().getMetadata().getUsage().getNativeUsage()
-                instanceof GenerateContentResponseUsageMetadata m
-                ? m.thoughtsTokenCount().orElse(0) : 0;
-
-        return new ClassifyResponse(result, mode, usage.promptTokens(), thinking,
+        return new ClassifyResponse(result, mode, usage.promptTokens(), usage.thinkingTokens(),
                 usage.outputTokens(), usage.costInr(), latency);
     }
 }

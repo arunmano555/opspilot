@@ -56,11 +56,14 @@ public class StreamController {
         // Runs only after the model stream completes: usage lives on the final chunk(s)
         Mono<ServerSentEvent<String>> done = Mono.fromSupplier(() -> {
             ChatResponse finalChunk = last.get();
-            LlmUsage u = finalChunk == null ? new LlmUsage(0, 0, 0)  // stream emitted no chunks
-                    : LlmUsage.from(finalChunk, pricing);
-            log.info("stream usage prompt={} output(incl. thinking)={} costInr={}",
-                    u.promptTokens(), u.outputTokens(), u.costInr());
-            String body = "{\"chunks\":%d,\"promptTokens\":%d,\"outputTokens\":%d,\"costInr\":%s}"
+            LlmUsage u = finalChunk == null ? LlmUsage.UNKNOWN : LlmUsage.from(finalChunk, pricing);
+            if (!u.known()) {
+                log.warn("stream usage UNKNOWN (no final chunk or no usage metadata) - call may still be billed");
+            } else {
+                log.info("stream usage prompt={} output(incl. thinking)={} costInr={}",
+                        u.promptTokens(), u.outputTokens(), u.costInr());
+            }
+            String body = "{\"chunks\":%d,\"promptTokens\":%s,\"outputTokens\":%s,\"costInr\":%s}"
                     .formatted(chunks.get(), u.promptTokens(), u.outputTokens(), u.costInr());
             return ServerSentEvent.builder(body).event("done").build();
         });

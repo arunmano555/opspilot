@@ -15,7 +15,8 @@ public class OpsController {
     private static final Logger log = LoggerFactory.getLogger(OpsController.class);
 
     public record AskRequest(String question) {}
-    public record AskResponse(String answer, int promptTokens, int outputTokens, double costInr, long latencyMs) {}
+    public record AskResponse(String answer, Integer promptTokens, Integer outputTokens,
+                              Double costInr, long latencyMs) {}
 
     private final ChatClient chatClient;
     private final OpsTools opsTools;
@@ -24,8 +25,9 @@ public class OpsController {
     public OpsController(ChatClient.Builder builder, OpsTools opsTools, LlmPricing pricing) {
         this.chatClient = builder
                 .defaultSystem("""
-                        You are OpsPilot, an SRE assistant. Use the tools to get live data.
-                        Never invent metrics or log lines. If a tool returns UNKNOWN, say so.""")
+        You are OpsPilot, an SRE assistant. Use the tools to get live data.
+        Never invent metrics or log lines. If a tool returns NOT_FOUND, say so
+        and list the known services it returns.""")
                 .build();
         this.opsTools = opsTools;
         this.pricing = pricing;
