@@ -39,6 +39,7 @@ public class OpsTools {
             ToolContext toolContext) {
 
         String user = userOf(toolContext);
+
         ServiceHealth result = switch (service.toLowerCase()) {
             case "orders"    -> new ServiceHealth("orders", "UP", 0.002, 180L, null);
             case "payments"  -> new ServiceHealth("payments", "DEGRADED", 0.12, 2300L, null);
