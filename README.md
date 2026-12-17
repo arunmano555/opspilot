@@ -8,7 +8,7 @@ An AI assistant for backend operations, built step by step with Java 25, Spring 
 
 | Path | What lives there |
 |---|---|
-| `src/main/java/com/arunmano/opspilot/<feature>/` | Product code, one package per feature (`playground`, `classify`, later `tools`, `rag`, `agent`) |
+| `src/main/java/com/arunmano/opspilot/<feature>/` | Product code, one package per feature (`playground`, `classify`, `tools`, `usage`, `web`; later `rag`, `agent`) |
 | `src/main/java/com/arunmano/opspilot/experiments/phaseN/` | Learning experiments per phase. Profile-gated or `main()`-only, so they never run by default |
 | `docs/phase-N.md` | "What I built and why" per phase: findings with numbers |
 
@@ -37,6 +37,7 @@ Model: `gemini-3.5-flash-lite` (set via `spring.ai.google.genai.chat.model`).
 |---|---|
 | `POST /api/playground` | Dev tool to test prompts and parameters: system prompt, few-shot examples, conversation history, temperature. Returns the text plus `finishReason`, input / thinking / output tokens, estimated cost and latency |
 | `POST /api/classify` | Classifies one log line into a fixed category enum (`DB`, `NETWORK`, `AUTH`, `CONFIG`, `APP_BUG`) with a one-sentence reason. Uses provider-native structured output by default (JSON schema enforced by the provider, half the input tokens of the prompt-based mode) |
+| `POST /api/ops/ask` | SRE assistant with tools and memory. Calls `getServiceHealth` / `readRecentLogs`, enforces per-user log access, keeps per-user conversation history. Identity from `X-User` (unknown → 401). Errors are ProblemDetail: tool failure → 503 + `errorId`, bad JSON → 400 |
 
 ```bash
 curl -s localhost:8080/api/playground -H 'Content-Type: application/json' -d '{
@@ -49,6 +50,10 @@ curl -s localhost:8080/api/playground -H 'Content-Type: application/json' -d '{
 curl -s 'localhost:8080/api/classify?mode=native' -H 'Content-Type: application/json' \
   -d '{"logLine": "Container terminated: OOMKilled (memory limit 512Mi exceeded)"}'
 # mode=prompt → schema appended to the prompt as text, validated with validateSchema() (retries on failure)
+
+curl -s localhost:8080/api/ops/ask -H 'Content-Type: application/json' -H 'X-User: bob' \
+  -d '{"question": "Is payments healthy? If not, check its logs."}'
+# reuse the returned conversationId to continue the same conversation
 ```
 
 ## Phase 0 — Hello LLM
@@ -115,3 +120,32 @@ Details: [docs/phase-1.md](docs/phase-1.md)
 
   JSON keys and the `reason` field raised output from 1 to ~27 tokens (output priced 4× input), so
   every field in the record is a cost decision.
+
+## Phase 2 — Tools + memory
+
+Details: [docs/phase-2.md](docs/phase-2.md)
+
+### What I built
+- **Tool calling** (`/api/ops/ask`): the model can request two Java methods, `getServiceHealth` and
+  `readRecentLogs`. Spring AI runs them and sends the results back; the model only ever *asks*.
+- **Tool result contract**: explicit `status` (OK / NOT_FOUND / FORBIDDEN / UNAVAILABLE), a safe
+  model-facing `message` and an `errorId`. Full exceptions stay in the server log.
+- **Tool authorization**: identity from the request, passed to tools via `ToolContext` (invisible to the
+  model), per-user log access from `opspilot.access.log-readers.*`, every tool call audit-logged.
+- **Conversation memory**: `MessageWindowChatMemory` (20 messages) keyed by `user:conversationId`.
+- **Global error handling**: `@RestControllerAdvice` with ProblemDetail (503 / 400 / 500 + `errorId`).
+
+### Findings (gemini-3.5-flash-lite, Spring AI 2.0.2)
+- **Tool schemas and history are re-sent on every round trip.** Two tool schemas were ~83% of a simple
+  request; a turn with N tool steps pays them N + 1 times. Parallel tool calls: 2 round trips / 3.3 s vs
+  3 / 6.6 s sequential.
+- **Success-shaped results cause wrong answers without hallucination.** Zeros for an unknown service read
+  as "healthy"; an explicit `NOT_FOUND` fixed it and cost ~40% less.
+- **Spring AI's default tool-error path broke on Gemini** (plain-text error isn't valid JSON → 500) and would
+  have put exception text into the prompt. Handling the error at the tool boundary kept the rest of the
+  answer. The `ToolExecutionException` message copies its cause, so it is never returned to clients.
+- **The model is not the enforcement point.** In a prompt-injection test the model *did* call the forbidden
+  tool; the code returned `FORBIDDEN`.
+- **Memory:** ~70 tokens per turn of history because tool results aren't stored (so follow-ups re-call tools).
+  A 4-message window cut prompt tokens 35% but forgot the actual incident: windows evict by age, not importance.
+- Spring AI 2.1 replaces `ChatMemory` / `MessageChatMemoryAdvisor` with Session Memory; revisit on upgrade.
